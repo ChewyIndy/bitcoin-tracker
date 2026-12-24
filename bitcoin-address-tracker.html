@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Bitcoin Address Tracker</title>
+<style>
+:root{--bg:#f5f4f1;--card:#fff;--text:#1d1c1a;--muted:#68655f;--line:#e2dfd8;--accent:#b45f04;--in:#17713a;--out:#b3261e;--warn-bg:#fff4dc;--warn-line:#e6c36a}
+@media (prefers-color-scheme:dark){:root{--bg:#131312;--card:#1d1d1b;--text:#ecebe7;--muted:#a19e96;--line:#33322f;--accent:#f7931a;--in:#5cc98a;--out:#ff8a80;--warn-bg:#35290f;--warn-line:#7a5d1c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1000px;margin:0 auto;padding:24px 16px 60px}
+h1{margin:0 0 4px;font-size:26px} h2{font-size:18px;margin:0 0 10px} h3{font-size:15px;margin:14px 0 6px}
+.muted{color:var(--muted)} .small{font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-top:16px}
+form{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+input,select,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px 12px}
+input[type=text]{flex:1;min-width:240px;font-family:ui-monospace,Menlo,Consolas,monospace}
+button{cursor:pointer} button:hover{border-color:var(--accent)} button:disabled{opacity:.5;cursor:default}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+button.mini{padding:2px 8px;font-size:12px;border-radius:6px}
+button.link{border:0;background:none;padding:0;color:var(--accent);text-align:left;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;word-break:break-all}
+a{color:var(--accent)}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;word-break:break-all}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-top:12px}
+.stat{border:1px solid var(--line);border-radius:8px;padding:10px}
+.stat b{display:block;font-size:18px;font-variant-numeric:tabular-nums}
+.verdict{font-size:20px;font-weight:700}
+.in{color:var(--in)} .out{color:var(--out)}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:600}
+td.num,th.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:0 8px;margin:2px 4px 0 0;font-size:11px;color:var(--muted)}
+.note{background:var(--warn-bg);border:1px solid var(--warn-line);border-radius:8px;padding:10px 12px;margin-top:8px}
+.tree{border-left:2px solid var(--accent);margin:8px 0 4px 4px;padding-left:10px}
+.tree .row{margin:5px 0}
+details summary{cursor:pointer}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<main>
+  <h1>Bitcoin Address Tracker</h1>
+  <div class="muted">Check an address's balance, see where its funds went, and follow them onward. Read-only: it never asks for keys.</div>
+
+  <form id="form">
+    <input id="addr" type="text" placeholder="Paste a Bitcoin address (1…, 3…, or bc1…)" autocomplete="off" spellcheck="false" aria-label="Bitcoin address">
+    <button class="primary" type="submit">Look up</button>
+    <button type="button" id="back" disabled>← Back</button>
+  </form>
+  <div class="actions small">
+    <label>Data source
+      <select id="source">
+        <option value="https://mempool.space/api">mempool.space</option>
+        <option value="https://blockstream.info/api">blockstream.info</option>
+        <option value="custom">My own Esplora server…</option>
+      </select>
+    </label>
+    <input id="custom" type="text" class="hidden" placeholder="http://localhost:3002" aria-label="Custom Esplora API base URL">
+    <label>Open links in
+      <select id="explorer">
+        <option value="blockchain">Blockchain.com</option>
+        <option value="mempool">mempool.space</option>
+      </select>
+    </label>
+    <button type="button" class="mini" id="sample">Try an example (Satoshi's genesis address)</button>
+  </div>
+  <div class="muted small">The addresses you look up are sent to the data source, which can see them along with your IP address.</div>
+
+  <div id="status" class="card hidden" role="status" aria-live="polite"></div>
+  <div id="results"></div>
+
+  <div class="card small">
+    <h2>What this can and can't tell you</h2>
+    <ul>
+      <li>The blockchain shows which addresses received funds, not who owns them.</li>
+      <li>"Change" (money returning to the sender's own wallet) usually goes to a new address. Labels about it are educated guesses.</li>
+      <li>When a transaction has several senders, this address's share of each output is an estimate proportional to what it put in. Bitcoin doesn't record which input paid which output.</li>
+      <li>Trails through exchanges or CoinJoin mixers generally can't be followed reliably.</li>
+    </ul>
+    <div class="note"><b>If funds were stolen or you were scammed:</b> save the transaction IDs, report to the police and (in the US) <a href="https://www.ic3.gov" target="_blank" rel="noopener noreferrer">ic3.gov</a>, and tell any exchange that appears in the trail. Be very wary of anyone offering to recover your crypto for a fee. That is a common second scam. Never share a private key or recovery phrase.</div>
+  </div>
+</main>
+
+<script>
+'use strict';
+/* ---------- address validation (runs locally) ---------- */
+const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+const BECH = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
+
+async function sha256(bytes){ return new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)); }
+
+async function base58Type(s){
+  let n = 0n;
+  for (const c of s){ const i = B58.indexOf(c); if (i < 0) return null; n = n*58n + BigInt(i); }
+  const bytes = [];
+  while (n > 0n){ bytes.unshift(Number(n & 255n)); n >>= 8n; }
+  for (const c of s){ if (c !== '1') break; bytes.unshift(0); }
+  if (bytes.length !== 25) return null;
+  const data = new Uint8Array(bytes);
+  const sum = await sha256(await sha256(data.slice(0,21)));
+  if (![0,1,2,3].every(i => sum[i] === data[21+i])) return null;
+  return data[0] === 0 ? 'Legacy (P2PKH)' : data[0] === 5 ? 'Script hash (P2SH)' : null;
+}
+
+function bech32Type(s){
+  if (s !== s.toLowerCase() && s !== s.toUpperCase()) return null;
+  s = s.toLowerCase();
+  if (!s.startsWith('bc1') || s.length < 14 || s.length > 90) return null;
+  const data = [...s.slice(3)].map(c => BECH.indexOf(c));
+  if (data.includes(-1)) return null;
+  let chk = 1;
+  for (const v of [3,3,0,2,3, ...data]){           // expanded "bc" prefix + data
+    const top = chk >>> 25;
+    chk = ((chk & 0x1ffffff) << 5) ^ v;
+    [0x3b6a57b2,0x26508e6d,0x1ea119fa,0x3d4233dd,0x2a1462b3].forEach((g,i)=>{ if ((top>>>i)&1) chk ^= g; });
+  }
+  const version = data[0];
+  if (version > 16 || chk !== (version === 0 ? 1 : 0x2bc830a3)) return null;
+  const prog = data.slice(1,-6);
+  const pad = (prog.length*5) % 8, len = Math.floor(prog.length*5/8);
+  if (pad > 4 || (prog.length && (prog[prog.length-1] & ((1<<pad)-1)))) return null;
+  if (len < 2 || len > 40) return null;
+  if (version === 0) return len === 20 ? 'Native SegWit (P2WPKH)' : len === 32 ? 'SegWit script (P2WSH)' : null;
+  return version === 1 && len === 32 ? 'Taproot (P2TR)' : 'SegWit v' + version;
+}
+
+// Returns {address,type} or {error}. Anything resembling a secret is rejected before any network call.
+async function classify(raw){
+  let s = raw.trim().replace(/^bitcoin:/i,'').split('?')[0];
+  if (!s) return {error:'Enter a Bitcoin address.'};
+  if (s.split(/\s+/).length >= 12 || /^[xyz]prv/i.test(s) || /^[5KL][1-9A-HJ-NP-Za-km-z]{50,51}$/.test(s))
+    return {secret:true, error:'That looks like a private key or recovery phrase. It was NOT sent anywhere. Never paste it into any website or app you do not fully trust; if you already have elsewhere, move your funds to a new wallet.'};
+  if (/^[0-9a-f]{64}$/i.test(s))
+    return {hex:s.toLowerCase(), error:'This is 64 hex characters: either a transaction ID or a private key. Nothing was sent.'};
+  if (/^[xyz]pub/i.test(s)) return {error:'Extended public keys (xpub) are not supported. Enter a single address.'};
+  if (/^(tb1|bcrt1|[mn2])/i.test(s)) return {error:'That looks like a testnet address. This tool covers Bitcoin mainnet only.'};
+  if (/^bc1/i.test(s)){ const t = bech32Type(s); return t ? {address:s.toLowerCase(), type:t} : {error:'Invalid bc1 address (checksum failed). Check for a typo.'}; }
+  const t = await base58Type(s);
+  return t ? {address:s, type:t} : {error:'Not a valid Bitcoin address (checksum or format failed). Check for a typo.'};
+}
+
+/* ---------- analysis (pure functions) ---------- */
+const prevAddr = v => v.prevout && v.prevout.scriptpubkey_address;
+
+function analyzeTx(tx, me){
+  const totalIn = tx.vin.reduce((a,v)=>a+(v.prevout?v.prevout.value:0),0);
+  const myIn = tx.vin.reduce((a,v)=>a+(prevAddr(v)===me?v.prevout.value:0),0);
+  const myOut = tx.vout.reduce((a,o)=>a+(o.scriptpubkey_address===me?o.value:0),0);
+  const share = totalIn ? myIn/totalIn : 0;
+  const inputs = new Set(tx.vin.map(prevAddr).filter(Boolean));
+  const myType = (tx.vin.find(v=>prevAddr(v)===me)||{prevout:{}}).prevout.scriptpubkey_type;
+  const outs = tx.vout.map((o,n)=>({n, o})).filter(x=>x.o.scriptpubkey_address!==me && (x.o.value>0 || x.o.scriptpubkey_type==='op_return'));
+  const spendable = tx.vout.filter(o=>o.value>0);
+  const outputs = outs.map(({n,o})=>{
+    const tags = [];
+    if (o.scriptpubkey_address && inputs.has(o.scriptpubkey_address)) tags.push('also a sender');
+    else if (myIn && myOut===0 && spendable.length===2 && o.scriptpubkey_type===myType &&
+             spendable.some(p=>p!==o && p.scriptpubkey_type!==myType)) tags.push('possible change');
+    return {txid:tx.txid, n, address:o.scriptpubkey_address||null, type:o.scriptpubkey_type, value:o.value,
+            attributed:Math.round(o.value*share), tags, script:o.scriptpubkey};
+  });
+  return {tx, totalIn, myIn, myOut, net:myOut-myIn, share, outputs, sharedInputs:myIn>0 && myIn<totalIn};
+}
+
+function isCoinJoinLike(tx){
+  const counts = {};
+  tx.vout.forEach(o=>{ if (o.value>0) counts[o.value]=(counts[o.value]||0)+1; });
+  return new Set(tx.vin.map(prevAddr)).size >= 3 && Math.max(0,...Object.values(counts)) >= 3;
+}
+
+function destinations(analyses){
+  const map = new Map();
+  for (const a of analyses){
+    if (!a.myIn) continue;
+    for (const o of a.outputs){
+      if (!o.value) continue;
+      const key = o.address || '(non-standard: '+o.type+')';
+      const d = map.get(key) || {key, address:o.address, total:0, outputs:[], txids:new Set(), times:[], tags:new Set()};
+      d.total += o.attributed; d.outputs.push(o); d.txids.add(o.txid); o.tags.forEach(t=>d.tags.add(t));
+      if (a.tx.status.block_time) d.times.push(a.tx.status.block_time);
+      map.set(key,d);
+    }
+  }
+  return [...map.values()].sort((a,b)=>b.total-a.total);
+}
+
+/* ---------- network ---------- */
+const MEMPOOL = 'https://mempool.space/api', BLOCKSTREAM = 'https://blockstream.info/api';
+const $ = id => document.getElementById(id);
+let cache = new Map();
+const sleep = ms => new Promise(r=>setTimeout(r,ms));
+
+function apiBase(){
+  if ($('source').value !== 'custom') return $('source').value;
+  const u = $('custom').value.trim().replace(/\/+$/,'');
+  if (!/^https?:\/\//i.test(u)) throw new Error('Enter your server URL, starting with http:// or https://');
+  return u;
+}
+
+async function fetchOne(url, asText){
+  for (let attempt=0;;attempt++){
+    const res = await fetch(url, {signal:AbortSignal.timeout(20000)});
+    if (res.status === 429 && attempt < 2){ await sleep(1500*(attempt+1)); continue; }
+    if (!res.ok){ const e = new Error('Data source returned HTTP '+res.status+(res.status===429?' (rate limited; wait a minute)':'')); e.status=res.status; throw e; }
+    return asText ? res.text() : res.json();
+  }
+}
+
+async function api(path, {text=false, fresh=false}={}){
+  const base = apiBase(), key = base+path;
+  if (!fresh && cache.has(key)) return cache.get(key);
+  let data;
+  try { data = await fetchOne(key, text); }
+  catch (e){
+    // fall back between the two public explorers; never leak a custom-server query to a public one
+    const alt = base===MEMPOOL ? BLOCKSTREAM : base===BLOCKSTREAM ? MEMPOOL : null;
+    if (!alt || e.status===400) throw e;
+    data = await fetchOne(alt+path, text);
+  }
+  cache.set(key, data);
+  return data;
+}
+
+/* ---------- DOM helpers (textContent only, so chain data can't inject HTML) ---------- */
+function el(tag, props={}, ...kids){
+  const n = document.createElement(tag);
+  for (const [k,v] of Object.entries(props)){
+    if (k==='class') n.className=v; else if (k.startsWith('on')) n.addEventListener(k.slice(2),v); else n.setAttribute(k,v);
+  }
+  for (const k of kids.flat(Infinity)) if (k!==null && k!==undefined && k!==false) n.append(k);
+  return n;
+}
+const btc = s => (s<0?'-':'') + (Math.abs(s)/1e8).toFixed(8) + ' BTC';
+let price = null;
+const usd = s => price ? '≈ $' + (s/1e8*price).toLocaleString('en-US',{maximumFractionDigits:2}) : '';
+const date = t => t ? new Date(t*1000).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}) : 'Unconfirmed';
+const short = s => s.slice(0,10)+'…'+s.slice(-8);
+const EXPLORERS = {
+  blockchain:{tx:'https://www.blockchain.com/explorer/transactions/btc/', address:'https://www.blockchain.com/explorer/addresses/btc/'},
+  mempool:{tx:'https://mempool.space/tx/', address:'https://mempool.space/address/'}
+};
+// data-kind/data-id let the explorer choice update links already on screen
+const extLink = (kind, id, text, props={}) => el('a',{...props,'data-kind':kind,'data-id':id,href:EXPLORERS[$('explorer').value][kind]+id,target:'_blank',rel:'noopener noreferrer'},text);
+const txLink = id => extLink('tx', id, short(id), {class:'mono'});
+const addrBtn = a => el('button',{class:'link',type:'button',title:'Look up this address',onclick:()=>lookup(a)},a);
+const tag = t => el('span',{class:'tag'},t);
+const table = (heads, rows) => el('div',{class:'scroll'}, el('table',{},
+  el('thead',{},el('tr',{},heads.map(h=>el('th',h.num?{class:'num'}:{},h.t||h)))), el('tbody',{},rows)));
+const card = (title, ...kids) => el('section',{class:'card'}, el('h2',{},title), kids);
+
+function setStatus(msg, extra){
+  const s = $('status'); s.replaceChildren(); s.classList.toggle('hidden', !msg);
+  if (msg) s.append(msg, extra||'');
+}
+
+function opReturnText(script){
+  const hex = (script||'').slice(4);
+  const bytes = new Uint8Array((hex.match(/../g)||[]).map(h=>parseInt(h,16)));
+  const t = new TextDecoder().decode(bytes);
+  return /^[\x20-\x7e]{3,}$/.test(t) ? t : null;
+}
+
+/* ---------- following funds onward ---------- */
+async function hop(out){
+  const spends = await api('/tx/'+out.txid+'/outspends', {fresh:true});
+  const s = spends[out.n];
+  if (!s || !s.spent) return null;
+  return api('/tx/'+s.txid);
+}
+
+function outputRow(o, seen){
+  const box = el('div',{class:'row'});
+  const slot = el('div');
+  const head = el('div',{},
+    el('b',{},btc(o.value)), ' → ',
+    o.address ? addrBtn(o.address) : el('span',{class:'mono'},o.type==='op_return' ? 'OP_RETURN data: '+(opReturnText(o.script)||'(binary)') : 'non-standard script ('+o.type+')'),
+    ' ', (o.tags||[]).map(tag));
+  if (o.value){
+    const b = el('button',{class:'mini',type:'button'},'Follow');
+    b.addEventListener('click', async ()=>{
+      b.disabled = true; slot.replaceChildren('Checking…');
+      try { slot.replaceChildren(renderHop(o, await hop(o), seen)); }
+      catch (e){ slot.replaceChildren('Could not follow: '+e.message); b.disabled=false; }
+    });
+    head.append(' ', b);
+  }
+  box.append(head, slot);
+  return box;
+}
+
+function renderHop(from, tx, seen){
+  if (!tx) return el('div',{class:'tree'},'Not spent yet. These coins are still at this address (as of now).');
+  const next = new Set(seen).add(tx.txid);
+  const outs = tx.vout.map((o,n)=>({txid:tx.txid,n,address:o.scriptpubkey_address||null,type:o.scriptpubkey_type,value:o.value,script:o.scriptpubkey,tags:[]}));
+  return el('div',{class:'tree'},
+    el('div',{class:'small muted'},'Spent in ',txLink(tx.txid),' · '+date(tx.status.block_time)+' · '+tx.vin.length+' input(s), '+tx.vout.length+' output(s)'),
+    tx.vin.length>1 && el('div',{class:'small muted'},'Combined with other coins here, so the trail below is shared with them.'),
+    isCoinJoinLike(tx) && el('div',{class:'note small'},'This looks like a CoinJoin (mixing) transaction. The trail cannot be reliably followed past it.'),
+    outs.slice(0,30).map(o=>outputRow(o,next)),
+    outs.length>30 && el('div',{class:'small muted'},(outs.length-30)+' more outputs; open the transaction to see them.'));
+}
+
+async function autoTrace(out, slot){
+  const list = el('div',{class:'tree'}); slot.replaceChildren(list);
+  let cur = out;
+  try {
+    for (let i=1;i<=10;i++){
+      const tx = await hop(cur);
+      if (!tx){ list.append(el('div',{},'Stopped: unspent, still sitting at ', cur.address?addrBtn(cur.address):'this output')); return; }
+      let n = 0; tx.vout.forEach((o,j)=>{ if (o.value > tx.vout[n].value) n=j; });
+      const o = tx.vout[n];
+      cur = {txid:tx.txid, n, address:o.scriptpubkey_address, value:o.value};
+      list.append(el('div',{class:'row'},'Hop '+i+' · '+date(tx.status.block_time)+' · ',txLink(tx.txid),' → ',el('b',{},btc(o.value)),' to ',
+        o.scriptpubkey_address?addrBtn(o.scriptpubkey_address):o.scriptpubkey_type));
+      if (isCoinJoinLike(tx)){ list.append(el('div',{class:'note'},'Stopped: looks like a CoinJoin mixer.')); return; }
+    }
+    list.append(el('div',{class:'muted'},'Stopped after 10 hops. Click the last address to keep investigating.'));
+  } catch (e){ list.append('Trace interrupted: '+e.message); }
+}
+
+/* ---------- main lookup ---------- */
+let state = null, run = 0;
+const history_ = [];
+
+async function lookup(input, {isBack=false}={}){
+  const id = ++run;
+  $('addr').value = input;
+  $('results').replaceChildren();
+  const c = await classify(input);
+  if (id !== run) return;
+  if (c.error){
+    if (c.secret) $('addr').value = '';
+    setStatus(c.error, c.hex && el('div',{class:'actions'},
+      el('button',{type:'button',onclick:()=>lookupTx(c.hex)},'It is a transaction ID (not a key): look it up')));
+    return;
+  }
+  setStatus('Looking up '+c.address+' …');
+  try {
+    cache = new Map(); price = null;
+    const q = '/address/'+c.address;
+    const info = await api(q, {fresh:true});
+    const [txs, tip, prices] = await Promise.all([
+      api(q+'/txs', {fresh:true}),
+      api('/blocks/tip/height',{text:true}).catch(()=>null),
+      // mempool.space only; skipped for a custom server so nothing extra leaves your machine
+      $('source').value==='custom' ? null : fetchOne(MEMPOOL+'/v1/prices').catch(()=>null)
+    ]);
+    if (id !== run) return;
+    price = prices && prices.USD > 0 ? prices.USD : null;
+    if (!isBack && state && state.address !== c.address) history_.push(state.address);
+    $('back').disabled = !history_.length;
+    state = {address:c.address, type:c.type, info, txs:[], seen:new Set(), tip:Number(tip)||null, done:false, utxo:null};
+    addTxs(txs);
+    const utxoCount = ['chain_stats','mempool_stats'].reduce((a,k)=>a+info[k].funded_txo_count-info[k].spent_txo_count,0);
+    if (utxoCount > 0 && utxoCount <= 500) state.utxo = await api(q+'/utxo',{fresh:true}).catch(()=>null);
+    if (id !== run) return;
+    setStatus('');
+    render();
+  } catch (e){
+    if (id !== run) return;
+    setStatus('Lookup failed: '+e.message+'. '+(e.name==='TypeError'
+      ? 'The request never got a usable reply. If you are viewing this inside a chat app or file preview, download the file and open it in Chrome, Edge, Firefox or Safari. Otherwise an ad blocker, VPN, firewall or your connection may be blocking the data source.'
+      : 'Wait a minute if rate limited, or choose another data source.'));
+  }
+}
+
+async function lookupTx(txid){
+  const id = ++run; setStatus('Looking up transaction …');
+  try {
+    const tx = await api('/tx/'+txid,{fresh:true});
+    if (id !== run) return;
+    setStatus('');
+    const outs = tx.vout.map((o,n)=>({txid,n,address:o.scriptpubkey_address||null,type:o.scriptpubkey_type,value:o.value,script:o.scriptpubkey,tags:[]}));
+    $('results').replaceChildren(card('Transaction',
+      el('div',{},txLink(txid),' · '+date(tx.status.block_time)),
+      el('h3',{},'Senders'), [...new Set(tx.vin.map(prevAddr).filter(Boolean))].map(a=>el('div',{},addrBtn(a))),
+      el('h3',{},'Recipients'), outs.map(o=>outputRow(o,new Set([txid])))));
+  } catch (e){ if (id===run) setStatus('Transaction lookup failed: '+e.message); }
+}
+
+function addTxs(batch){
+  let added = 0;
+  for (const t of batch) if (!state.seen.has(t.txid)){ state.seen.add(t.txid); state.txs.push(t); added++; }
+  const total = state.info.chain_stats.tx_count + state.info.mempool_stats.tx_count;
+  state.done = !added || state.txs.length >= total;
+}
+
+async function loadMore(max){
+  const id = run, s = state;
+  try {
+    let loaded = 0;
+    while (!s.done && loaded < max){
+      const last = [...s.txs].reverse().find(t=>t.status.confirmed);
+      if (!last) break;
+      setStatus('Loading history … '+s.txs.length+' transactions so far');
+      const batch = await api('/address/'+s.address+'/txs/chain/'+last.txid);
+      if (id !== run) return;
+      addTxs(batch); loaded += batch.length;
+    }
+    setStatus('');
+  } catch (e){ if (id===run) setStatus('Stopped loading: '+e.message); }
+  if (id===run) render();
+}
+
+/* ---------- rendering ---------- */
+function render(){
+  const {info, address, type, txs, tip} = state;
+  const c = info.chain_stats, m = info.mempool_stats;
+  const confirmed = c.funded_txo_sum - c.spent_txo_sum;
+  const pending = m.funded_txo_sum - m.spent_txo_sum;
+  const balance = confirmed + pending;
+  const total = c.tx_count + m.tx_count;
+  const analyses = txs.map(t=>analyzeTx(t,address));
+  const partial = txs.length < total;
+  const coverage = partial && el('div',{class:'note'},
+    'History is partial: showing the newest '+txs.length+' of '+total.toLocaleString()+' transactions. The balance and totals above are complete; the sections below are not.',
+    el('div',{class:'actions'},
+      !state.done && el('button',{type:'button',onclick:e=>{e.target.disabled=true;loadMore(25);}},'Load 25 more'),
+      !state.done && el('button',{type:'button',onclick:e=>{e.target.disabled=true;loadMore(500);}},'Load up to 500 more')));
+
+  const stat = (label, sats, cls) => el('div',{class:'stat'}, el('span',{class:'muted small'},label), el('b',{class:cls||''},btc(sats)), el('span',{class:'muted small'},usd(sats)));
+  const verdict = balance>0 ? el('div',{class:'verdict in'},'Yes, this address holds funds')
+    : total===0 ? el('div',{class:'verdict'},'No funds: this address has never been used')
+    : el('div',{class:'verdict out'},'No funds now: everything received has been spent');
+
+  const overview = card('Balance', verdict,
+    el('div',{class:'mono'},address), el('div',{class:'muted small'},type+' · checked '+new Date().toLocaleTimeString()+(price?' · USD at today\'s price':'')),
+    el('div',{class:'grid'},
+      stat('Current balance (incl. pending)', balance), stat('Confirmed', confirmed), stat('Pending change', pending),
+      stat('Total ever received', c.funded_txo_sum+m.funded_txo_sum,'in'), stat('Total ever spent', c.spent_txo_sum+m.spent_txo_sum,'out'),
+      el('div',{class:'stat'},el('span',{class:'muted small'},'Transactions'),el('b',{},total.toLocaleString()))),
+    el('div',{class:'actions'},
+      el('button',{type:'button',onclick:()=>lookup(address,{isBack:true})},'Refresh'),
+      el('button',{type:'button',onclick:e=>navigator.clipboard.writeText(address).then(()=>e.target.textContent='Copied')},'Copy address'),
+      el('button',{type:'button',onclick:()=>exportCsv(analyses)},'Export history (CSV)'),
+      extLink('address', address, 'Open in block explorer')));
+
+  /* insights */
+  const notes = [];
+  const times = txs.map(t=>t.status.block_time).filter(Boolean);
+  if (times.length){
+    const days = Math.floor((Date.now()/1000 - Math.max(...times))/86400);
+    notes.push('Last confirmed activity: '+date(Math.max(...times))+' ('+days.toLocaleString()+' days ago).'+(partial?'':' First seen: '+date(Math.min(...times))+'.'));
+  }
+  if (m.tx_count) notes.push(m.tx_count+' transaction(s) are unconfirmed and could still change or be replaced.');
+  if (c.funded_txo_count+m.funded_txo_count > 1) notes.push('Received '+(c.funded_txo_count+m.funded_txo_count).toLocaleString()+' separate payments at this one address. Reuse makes activity easier to link.');
+  if (total > 1000) notes.push('Very high activity. This is often a service such as an exchange or payment processor, though the data alone cannot confirm it.');
+  const cj = analyses.filter(a=>isCoinJoinLike(a.tx)).length;
+  if (cj) notes.push(cj+' transaction(s) look like CoinJoin mixing or batched multi-party payments.');
+  const big = analyses.filter(a=>a.myIn && a.tx.vin.length>=10).length;
+  if (big) notes.push(big+' outgoing transaction(s) merged 10+ inputs (consolidation or a sweep).');
+  if (analyses.some(a=>a.sharedInputs)) notes.push('Some spends combined this address with others. Those are often (not always) controlled by the same owner.');
+  const dust = analyses.filter(a=>!a.myIn && a.myOut>0 && a.myOut<=1000).length;
+  if (dust) notes.push(dust+' tiny incoming payment(s) (≤1,000 sats). These can be "dusting" used to track wallets. Do not interact with links or messages tied to them.');
+  const insights = card('Things worth knowing', notes.length ? el('ul',{},notes.map(n=>el('li',{},n))) : 'Nothing notable.');
+
+  const co = new Set();
+  analyses.filter(a=>a.myIn && !isCoinJoinLike(a.tx)).forEach(a=>a.tx.vin.forEach(v=>{ const x=prevAddr(v); if (x && x!==address) co.add(x); }));
+  if (co.size) insights.append(el('details',{},el('summary',{},'Addresses spent together with this one ('+co.size+')'), [...co].slice(0,100).map(a=>el('div',{},addrBtn(a)))));
+
+  /* destinations */
+  const dest = destinations(analyses);
+  const rows = dest.slice(0,100).map(d=>{
+    const slot = el('div');
+    const big1 = d.outputs.reduce((a,b)=>b.value>a.value?b:a);
+    const detail = el('details',{}, el('summary',{class:'small'},'Show '+d.outputs.length+' payment(s) and follow'),
+      d.outputs.slice(0,50).map(o=>el('div',{}, el('div',{class:'small muted'},'From ',txLink(o.txid)), outputRow(o,new Set([o.txid])))),
+      el('button',{class:'mini',type:'button',onclick:()=>autoTrace(big1,slot)},'Auto-trace largest path (10 hops)'), slot);
+    return el('tr',{}, el('td',{}, d.address?addrBtn(d.address):d.key, el('div',{},[...d.tags].map(tag)), detail),
+      el('td',{class:'num'}, btc(d.total), el('div',{class:'muted'},usd(d.total))),
+      el('td',{class:'num'}, String(d.txids.size)),
+      el('td',{}, d.times.length?date(Math.max(...d.times)):'Unconfirmed'));
+  });
+  const fees = analyses.reduce((a,x)=>a+Math.round((x.tx.fee||0)*x.share),0);
+  const where = card('Where the funds went',
+    !dest.length ? el('div',{}, c.spent_txo_count+m.spent_txo_count ? 'No outgoing payments in the history loaded so far. Load more below.' : 'Nothing has been spent from this address.')
+    : [el('div',{class:'muted small'},'Amounts are this address\'s share. Estimated network fees paid: '+btc(fees)+'.'+(dest.length>100?' Showing the top 100 of '+dest.length+' recipients.':'')),
+       table(['Recipient',{t:'Amount',num:1},{t:'Txs',num:1},'Most recent'], rows)]);
+
+  /* transactions */
+  const txRows = analyses.map(a=>{
+    const conf = a.tx.status.confirmed ? (tip ? (tip-a.tx.status.block_height+1).toLocaleString()+' conf.' : 'Confirmed') : 'Pending';
+    const from = [...new Set(a.tx.vin.map(prevAddr).filter(x=>x && x!==address))];
+    const who = a.myIn ? a.outputs.filter(o=>o.address).map(o=>o.address) : from;
+    return el('tr',{},
+      el('td',{}, date(a.tx.status.block_time), el('div',{class:'muted'},conf)),
+      el('td',{}, txLink(a.tx.txid), el('div',{class:'muted'},a.tx.vin.some(v=>v.is_coinbase)?'Newly mined coins':(a.myIn?'To ':'From ')),
+        who.slice(0,3).map(x=>el('div',{},addrBtn(x))), who.length>3 && el('div',{class:'muted'},'+'+(who.length-3)+' more'),
+        a.myIn>0 && !who.length && el('div',{class:'muted'},'own address only')),
+      el('td',{class:'num '+(a.net<0?'out':'in')}, (a.net>0?'+':'')+btc(a.net)));
+  });
+  const history = card('Transaction history', txs.length ? table(['Date','Transaction',{t:'Net change',num:1}],txRows) : 'No transactions.');
+
+  /* unspent coins */
+  const coins = state.utxo && state.utxo.length ? card('Where the current balance sits (unspent outputs)',
+    table(['Received','Transaction',{t:'Amount',num:1}], [...state.utxo].sort((a,b)=>b.value-a.value).map(u=>el('tr',{},
+      el('td',{},date(u.status.block_time)), el('td',{},txLink(u.txid),' #'+u.vout), el('td',{class:'num'},btc(u.value)))))) : null;
+
+  $('results').replaceChildren(overview, ...[coverage, insights, where, history, coins].filter(Boolean));
+}
+
+function exportCsv(analyses){
+  const rows = [['date_utc','txid','direction','net_btc','recipient','recipient_amount_btc','attributed_btc']];
+  for (const a of analyses){
+    const d = a.tx.status.block_time ? new Date(a.tx.status.block_time*1000).toISOString() : 'unconfirmed';
+    const base = [d, a.tx.txid, a.myIn?'out':'in', (a.net/1e8).toFixed(8)];
+    const outs = a.myIn ? a.outputs.filter(o=>o.value) : [];
+    if (!outs.length) rows.push([...base,'','','']);
+    else outs.forEach(o=>rows.push([...base, o.address||o.type, (o.value/1e8).toFixed(8), (o.attributed/1e8).toFixed(8)]));
+  }
+  const url = URL.createObjectURL(new Blob([rows.map(r=>r.join(',')).join('\n')],{type:'text/csv'}));
+  el('a',{href:url,download:'bitcoin-'+state.address.slice(0,10)+(state.txs.length<state.info.chain_stats.tx_count+state.info.mempool_stats.tx_count?'-partial':'')+'.csv'}).click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
+$('form').addEventListener('submit', e=>{ e.preventDefault(); lookup($('addr').value); });
+$('back').addEventListener('click', ()=>{ const a = history_.pop(); $('back').disabled=!history_.length; if (a) lookup(a,{isBack:true}); });
+$('sample').addEventListener('click', ()=>lookup('1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa'));
+$('explorer').addEventListener('change', ()=>document.querySelectorAll('a[data-kind]').forEach(a=>a.href=EXPLORERS[$('explorer').value][a.dataset.kind]+a.dataset.id));
+$('source').addEventListener('change', ()=>$('custom').classList.toggle('hidden',$('source').value!=='custom'));
+</script>
+</body>
+</html>
